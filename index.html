@@ -32,8 +32,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .app{height:100%;display:grid;gap:1px;background:var(--line);
-  grid-template-columns:292px minmax(0,1fr) 288px;grid-template-rows:48px minmax(0,1fr) 272px;
-  grid-template-areas:"top top top" "lib stage insp" "tl tl tl"}
+  grid-template-columns:292px minmax(0,1fr) 288px;grid-template-rows:48px minmax(0,1fr) 272px 26px;
+  grid-template-areas:"top top top" "lib stage insp" "tl tl tl" "foot foot foot"}
 .app>*{background:var(--panel);min-width:0;min-height:0}
 .top{grid-area:top;display:flex;align-items:center;gap:10px;padding:0 14px}
 .logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;letter-spacing:-.01em}
@@ -106,6 +106,7 @@ button{cursor:pointer}
 .empty{color:var(--mute);padding:30px 6px;text-align:center}
 .ro{display:flex;justify-content:space-between;font:500 12px var(--mono);color:var(--mute)}
 .tl{grid-area:tl;display:flex;flex-direction:column;overflow:hidden}
+.footer{grid-area:foot;display:flex;align-items:center;justify-content:center;background:var(--panel);color:var(--mute);font:500 10px var(--mono);letter-spacing:.08em}
 .tlbar{display:flex;gap:8px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .tlbar .sp{flex:1}
 .tlbar input[type=range]{width:110px;accent-color:var(--accent)}
@@ -143,7 +144,7 @@ button{cursor:pointer}
 .modal video{width:100%;max-height:50vh;background:#000;border-radius:6px}
 @media (max-width:900px){
   body{overflow:auto}
-  .app{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"top" "stage" "tl" "lib" "insp"}
+  .app{height:auto;grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"top" "stage" "tl" "lib" "insp" "foot"}
   .stage{height:62vh}
   .tl{height:300px}
   .lib{max-height:420px}
@@ -193,6 +194,7 @@ button{cursor:pointer}
     <div class="tlbar" id="tlbar"></div>
     <div class="tlscroll" id="tlscroll"><div class="tlinner" id="tlinner"></div></div>
   </section>
+  <footer class="footer">by 쬐mi석 flow</footer>
 </div>
 <div class="toast" id="toast" hidden></div>
 <div class="modal" id="modal" hidden></div>
@@ -240,7 +242,9 @@ const media={}; let clips=[]; let sel=null; let t=0; let W=1280,H=720; let pps=6
 const els={};
 let undoS=[],redoS=[],lastSnap='[]';
 const cv=$('#cv'),ctx=cv.getContext('2d');
-const total=()=>clips.reduce((m,c)=>Math.max(m,c.start+c.dur),0);
+const END_CARD_DURATION=2;
+const contentDuration=()=>clips.reduce((m,c)=>Math.max(m,c.start+c.dur),0);
+const total=()=>contentDuration()+(clips.length?END_CARD_DURATION:0);
 const getSel=()=>clips.find(c=>c.id===sel)||null;
 const filterStr=a=>'brightness('+a.br+'%) contrast('+a.co+'%) saturate('+a.sa+'%) blur('+(a.bl*W/1280)+'px) grayscale('+a.gs+'%) sepia('+a.se+'%) hue-rotate('+a.hu+'deg)';
 const cssFilter=a=>filterStr(Object.assign(defAdj(),a)).replace(/blur\([^)]*\)/,'blur(0px)');
@@ -305,8 +309,21 @@ function drawText(c){
   lines.forEach((l,i)=>ctx.fillText(l,cx,cy-bh/2+lh*(i+.5)));
   ctx.restore();
 }
+function drawEndCard(){
+  const scale=Math.min(W,H)/720;
+  const bg=ctx.createLinearGradient(0,0,W,H);
+  bg.addColorStop(0,'#111827');bg.addColorStop(1,'#172554');
+  ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='rgba(61,219,192,.85)';
+  ctx.fillRect(W*.44,H*.47,W*.12,Math.max(2,2*scale));
+  ctx.fillStyle='#f8fafc';
+  ctx.font='600 '+(36*scale)+'px "Noto Sans KR",system-ui,sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('by 쬐mi석 flow',W/2,H*.54);
+}
 function draw(){
   ctx.save();ctx.filter='none';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.restore();
+  if(clips.length&&t>=contentDuration()){drawEndCard();return;}
   const vc=clips.find(c=>c.track==='v'&&activeAt(c,t));if(vc)drawVisual(vc);
   clips.forEach(c=>{if(c.track==='t'&&activeAt(c,t))drawText(c);});
   if(!clips.length){ctx.save();ctx.fillStyle='#8d97a5';ctx.font='500 '+(28*Math.min(W,H)/720)+'px '+FONTS[0][1];ctx.textAlign='center';ctx.fillText('왼쪽에서 영상이나 사진을 가져오세요',W/2,H/2);ctx.restore();}
