@@ -72,6 +72,14 @@ button{cursor:pointer}
 .voice-controls input{width:100%;accent-color:var(--accent)}
 .voice-controls output{font:500 11px var(--mono);text-align:right}
 .voice-note{padding:10px;border-radius:7px;background:var(--panel2);color:var(--mute);font-size:11.5px;line-height:1.55}
+.ai-grid{display:flex;flex-direction:column;gap:9px}
+.ai-tool{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;border:1px solid var(--line);border-radius:9px;background:var(--panel2);color:var(--fg);padding:11px;transition:border-color .15s,transform .15s}
+.ai-tool:hover{border-color:var(--accent);transform:translateY(-1px)}
+.ai-tool-icon{width:34px;height:34px;flex:none;border-radius:8px;background:linear-gradient(135deg,#7c3aed,#22d3ee);display:grid;place-items:center;color:#fff}
+.ai-tool b{display:block;font-size:12.5px;margin-bottom:2px}
+.ai-tool small{display:block;color:var(--mute);line-height:1.45}
+.ai-status{min-height:38px;padding:9px 10px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);color:var(--mute);font-size:11.5px}
+.ai-status.live{color:#b6f4e4;border-color:#3aa890}
 .pool{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .card{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:0;text-align:left;overflow:hidden;display:flex;flex-direction:column;transition:border-color .15s,transform .15s}
 .card:hover{border-color:var(--accent);transform:translateY(-2px)}
@@ -230,7 +238,9 @@ const IC={
  film:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
  download:'<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
  skip:'<path d="M6 5v14M19 5v14L9 12z"/>',
- voice:'<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v3m-4 0h8"/>'
+ voice:'<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v3m-4 0h8"/>',
+ spark:'<path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16z"/>',
+ wand:'<path d="m5 19 10-10 4 4L9 23l-4-4z"/><path d="M4 5h3M5.5 3.5v3M17 3h2M18 2v2M22 8h2M23 7v2"/>'
 };
 const ic=(n,s=16)=>'<svg viewBox="0 0 24 24" width="'+s+'" height="'+s+'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+IC[n]+'</svg>';
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -474,6 +484,96 @@ function addVoiceClip(text,voiceURI,rate,pitch){
   if(!phrase)return toast('읽을 문장을 입력하세요.');
   addClip(mkClip({track:'n',start:t,dur:estimateVoiceDuration(phrase,rate),speech:{text:phrase,voiceURI,rate,pitch}}));
 }
+let autoCaptionRecognition=null;
+let autoCaptionActive=false;
+let autoCaptionBase=t;
+function setAiStatus(msg,live=false){
+  const e=$('#ai-status');
+  if(e){e.textContent=msg;e.classList.toggle('live',live);}
+}
+function splitScript(text){
+  const normalized=text.replace(/\r/g,' ').replace(/[.!?。！？]\s*/g,'$&\n').replace(/\n+/g,'\n');
+  return normalized.split(/\n|[·]/).map(v=>v.trim()).filter(Boolean);
+}
+function generateScriptCaptions(text,mode='body'){
+  const lines=splitScript(text);
+  if(!lines.length)return toast('대본을 입력하세요.');
+  let cursor=Math.max(t,0);
+  const step=mode==='short'?1.8:2.8;
+  lines.slice(0,30).forEach((line,i)=>{
+    const dur=clamp(step*(.7+line.length/22),1.4,step);
+    addClip(mkClip({track:'t',start:cursor,dur,fade:.15,text:{
+      str:line,size:mode==='short'?72:48,color:'#ffffff',x:50,y:mode==='short'?78:82,bold:true,
+      bg:true,font:FONTS[0][1]
+    }}));
+    cursor+=dur-.12;
+  });
+  setAiStatus(`${lines.length}개의 자막을 타임라인에 생성했습니다.`);
+  toast('AI 대본 자막 생성 완료');
+}
+function toggleLiveCaptions(){
+  const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Rec)return toast('이 브라우저는 실시간 음성 인식을 지원하지 않습니다.');
+  if(autoCaptionActive){autoCaptionRecognition&&autoCaptionRecognition.stop();autoCaptionActive=false;setAiStatus('자동 자막 녹음을 종료했습니다.');return;}
+  autoCaptionRecognition=new Rec();
+  autoCaptionRecognition.lang='ko-KR';
+  autoCaptionRecognition.continuous=true;
+  autoCaptionRecognition.interimResults=true;
+  autoCaptionBase=t;
+  let interimClip=null;
+  autoCaptionRecognition.onresult=e=>{
+    let finalText='',interimText='';
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const phrase=e.results[i][0].transcript;
+      if(e.results[i].isFinal)finalText+=phrase+' ';
+      else interimText+=phrase+' ';
+    }
+    if(interimText){
+      setAiStatus('듣는 중: '+interimText.trim(),true);
+    }
+    if(finalText){
+      const text=finalText.trim();
+      const dur=estimateVoiceDuration(text,1);
+      const cursor=clamp(t,.1,total());
+      addClip(mkClip({track:'t',start:cursor,dur,fade:.12,text:{
+        str:text,size:48,color:'#ffffff',x:50,y:82,bold:true,bg:true,font:FONTS[0][1]
+      }}));
+      setAiStatus('자막 추가: '+text,true);
+    }
+  };
+  autoCaptionRecognition.onerror=e=>{autoCaptionActive=false;setAiStatus('음성 인식 오류: '+e.error,false);};
+  autoCaptionRecognition.onend=()=>{if(autoCaptionActive){try{autoCaptionRecognition.start();}catch(_){}}};
+  try{autoCaptionRecognition.start();autoCaptionActive=true;setAiStatus('마이크에서 음성을 듣고 자막을 만드는 중…',true);}
+  catch(err){setAiStatus('마이크 권한을 확인하세요.');}
+}
+function applySmartShorts(){
+  setAspect('720x1280');
+  const aspectSel=$('#aspect');if(aspectSel)aspectSel.value='720x1280';
+  clips.forEach(c=>{if(c.track==='v'){c.fit='cover';c.zoom=110;}});
+  const vs=clips.filter(c=>c.track==='v');
+  if(vs.length){const end=contentDuration();vs.forEach(c=>{c.fade=Math.max(c.fade,.35);});}
+  commit();renderAll();setAiStatus('세로 쇼츠 비율과 영상 맞춤을 적용했습니다.');
+  toast('쇼츠 비율로 변환했습니다');
+}
+function applySpeedEdit(){
+  clips.forEach(c=>{if(c.track==='v'&&c.speed<1.3){c.speed=1.15;c.dur=Math.max(.5,c.dur/1.15);}});
+  commit();renderAll();setAiStatus('영상 클립을 1.15배 속도로 편집했습니다.');
+  toast('AI 빠른 편집 적용');
+}
+function applyHighlightCuts(){
+  const text=prompt('하이라이트 문구를 쉼표로 구분해 입력하세요','핵심 순간, 감성 포인트, 오늘의 장면');
+  if(!text)return;
+  const parts=text.split(',').map(v=>v.trim()).filter(Boolean).slice(0,6);
+  let cursor=Math.max(t,0);
+  parts.forEach((part,i)=>{
+    addClip(mkClip({track:'t',start:cursor,dur:2.4,fade:.2,text:{
+      str:part,size:68,color:i%2?'#ffd84d':'#ffffff',x:50,y:22+i%3*7,bold:true,bg:false,font:FONTS[1][1]
+    }}));
+    cursor+=2.2;
+  });
+  setAiStatus(`${parts.length}개의 하이라이트 자막을 추가했습니다.`);
+  toast('하이라이트 자막 생성 완료');
+}
 function splitSel(){
   let c=getSel();if(!c||!(t>c.start&&t<c.start+c.dur))c=clips.find(x=>x.track==='v'&&t>x.start&&t<x.start+x.dur)||clips.find(x=>t>x.start&&t<x.start+x.dur);
   if(!c||t-c.start<0.1||c.start+c.dur-t<0.1){toast('재생 헤드를 클립 안쪽(양 끝에서 0.1초 이상)에 두세요');return;}
@@ -559,7 +659,7 @@ function renderInspector(){
 let tab='media';
 function renderTabs(){
   const tabs=$('#tabs');tabs.textContent='';
-  [['media','film','미디어'],['text','text','텍스트'],['voice','voice','AI 음성'],['filter','filter','필터']].forEach(([k,i,l])=>{
+  [['media','film','미디어'],['text','text','텍스트'],['voice','voice','AI 음성'],['ai','spark','AI 도구'],['filter','filter','필터']].forEach(([k,i,l])=>{
     tabs.append(el('button',{role:'tab','aria-selected':String(tab===k),html:ic(i)+l,onclick:()=>{tab=k;renderTabs();renderPane();}}));});
 }
 function mediaCard(m){
@@ -571,7 +671,7 @@ function mediaCard(m){
 }
 function renderPane(){
   const p=$('#pane');p.textContent='';
-  const titles={media:'미디어',text:'텍스트',voice:'AI 음성',filter:'필터'};
+  const titles={media:'미디어',text:'텍스트',voice:'AI 음성',ai:'AI 도구',filter:'필터'};
   p.append(el('div',{class:'pane-head'},el('h2',{},titles[tab]),el('span',{class:'pane-tag'},tab==='media'?Object.keys(media).length+'개':'편집')));
   if(tab==='media'){
     const inp=el('input',{type:'file',accept:'video/*,image/*,audio/*',multiple:'multiple',hidden:'hidden',id:'file'});
@@ -613,6 +713,26 @@ function renderPane(){
       el('div',{class:'voice-note'},supported
         ?'음성은 브라우저/기기에 따라 다르며, 미리듣기와 편집 재생에서만 들립니다. 브라우저 음성은 내보낸 영상 파일에 포함되지 않습니다.'
         :'이 브라우저는 음성 합성을 지원하지 않습니다. Chrome, Edge 또는 Safari 최신 버전을 사용하세요.'));
+  }else if(tab==='ai'){
+    const script=el('textarea',{class:'voice-text',rows:5,'aria-label':'대본','placeholder':'대본을 붙여넣으면 자막으로 분할합니다.'});
+    const auto=el('button',{class:'ai-tool',onclick:toggleLiveCaptions},
+      el('span',{class:'ai-tool-icon',html:ic('voice',17)}),
+      el('span',{},el('b',{},'실시간 음성 자막'),el('small',{},'마이크로 말하면 자막을 자동 추가')));
+    const scriptBtn=el('button',{class:'ai-tool',onclick:()=>generateScriptCaptions(script.value,'body')},
+      el('span',{class:'ai-tool-icon',html:ic('text',17)}),
+      el('span',{},el('b',{},'대본 → 자막'),el('small',{},'문장별 자막을 타임라인에 배치')));
+    const shorts=el('button',{class:'ai-tool',onclick:applySmartShorts},
+      el('span',{class:'ai-tool-icon',html:ic('spark',17)}),
+      el('span',{},el('b',{},'쇼츠 자동 변환'),el('small',{},'세로 비율과 화면 채우기 적용')));
+    const fast=el('button',{class:'ai-tool',onclick:applySpeedEdit},
+      el('span',{class:'ai-tool-icon',html:ic('wand',17)}),
+      el('span',{},el('b',{},'빠른 편집'),el('small',{},'영상 속도를 1.15배로 최적화')));
+    const highlight=el('button',{class:'ai-tool',onclick:applyHighlightCuts},
+      el('span',{class:'ai-tool-icon',html:ic('spark',17)}),
+      el('span',{},el('b',{},'하이라이트 자막'),el('small',{},'핵심 문구를 여러 자막으로 생성')));
+    p.append(el('div',{class:'voice-card'},el('label',{class:'voice-label'},'AI 대본',script),scriptBtn),
+      el('div',{class:'ai-grid'},auto,shorts,fast,highlight),
+      el('div',{class:'ai-status',id:'ai-status'},'AI 도구를 선택하세요.'));
   }else{
     p.append(el('div',{class:'note'},'영상이나 사진 클립을 선택한 뒤 필터를 누르세요.'));
     const g=el('div',{class:'tiles'});
@@ -745,7 +865,7 @@ function fit(){
   const v=$('#view');const aw=v.clientWidth-24,ah=v.clientHeight-24;if(aw<=0||ah<=0)return;
   const s=Math.min(aw/W,ah/H);cv.style.width=Math.floor(W*s)+'px';cv.style.height=Math.floor(H*s)+'px';
 }
-function setAspect(v){const [w,h]=v.split('x').map(Number);W=w;H=h;cv.width=W;cv.height=H;fit();draw();}
+function setAspect(v){const [w,h]=v.split('x').map(Number);W=w;H=h;cv.width=W;cv.height=H;const aspect=$('#aspect');if(aspect)aspect.value=v;fit();draw();}
 function renderAll(){renderTimeline();renderInspector();updHist();updPlayBtn();draw();updTime();}
 function buildChrome(){
   $('#logo-i').innerHTML=ic('scissors',14);
