@@ -55,6 +55,18 @@ button{cursor:pointer}
 .drop{border:1.5px dashed var(--line);border-radius:8px;padding:14px;text-align:center;color:var(--mute);display:flex;flex-direction:column;gap:8px;align-items:center}
 .drop.over{border-color:var(--accent);color:var(--fg)}
 .note{color:var(--mute);font-size:12px}
+.voice-hero{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--line);border-radius:9px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 15%,var(--panel)),var(--panel))}
+.voice-hero b{font-size:14px}
+.voice-icon{width:38px;height:38px;flex:none;border-radius:10px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center}
+.voice-card{display:flex;flex-direction:column;gap:13px;padding:13px;border:1px solid var(--line);border-radius:9px;background:var(--panel2)}
+.voice-label{display:flex;flex-direction:column;gap:6px;color:var(--mute);font-size:12px}
+.voice-text,.voice-select{width:100%;padding:9px;border:1px solid var(--line);border-radius:7px;background:var(--panel);color:var(--fg);font:inherit}
+.voice-text{resize:vertical;min-height:110px}
+.voice-controls{display:grid;grid-template-columns:46px minmax(0,1fr) 44px;gap:8px;align-items:center}
+.voice-controls label{color:var(--mute);font-size:12px}
+.voice-controls input{width:100%;accent-color:var(--accent)}
+.voice-controls output{font:500 11px var(--mono);text-align:right}
+.voice-note{padding:10px;border-radius:7px;background:var(--panel2);color:var(--mute);font-size:11.5px;line-height:1.55}
 .pool{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .card{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:0;text-align:left;overflow:hidden;display:flex;flex-direction:column}
 .card:hover{border-color:var(--accent)}
@@ -112,6 +124,7 @@ button{cursor:pointer}
 .clip.cv{background-color:var(--c-v);background-size:auto 100%;background-repeat:repeat-x}
 .clip.ct{background:var(--c-t)}
 .clip.ca{background:var(--c-a);background-image:repeating-linear-gradient(90deg,rgba(255,255,255,.28) 0 2px,transparent 2px 5px)}
+.clip.cn{background:linear-gradient(110deg,#8b5cf6,#d946ef);background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.16) 0 2px,transparent 2px 7px),linear-gradient(110deg,#8b5cf6,#d946ef)}
 .clip.sel{border-color:var(--fg);box-shadow:0 0 0 1px var(--accent)}
 .clip .lb{position:relative;background:rgba(0,0,0,.55);padding:0 6px;border-radius:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis;color:#fff}
 .clip .h{position:absolute;top:0;bottom:0;width:9px;cursor:ew-resize;background:rgba(255,255,255,.0)}
@@ -207,7 +220,8 @@ const IC={
  music:'<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
  film:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
  download:'<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
- skip:'<path d="M6 5v14M19 5v14L9 12z"/>'
+ skip:'<path d="M6 5v14M19 5v14L9 12z"/>',
+ voice:'<path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1M12 18v3m-4 0h8"/>'
 };
 const ic=(n,s=16)=>'<svg viewBox="0 0 24 24" width="'+s+'" height="'+s+'" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+IC[n]+'</svg>';
 const uid=()=>Math.random().toString(36).slice(2,9);
@@ -300,19 +314,70 @@ function draw(){
 
 /* ---------- transport ---------- */
 let playing=false,last=0,raf=0,exporting=false;
+const voiceApi=window.speechSynthesis||null;
+let voiceList=voiceApi?voiceApi.getVoices():[];
+let activeVoiceClipId=null,finishedVoiceClipId=null;
+function voiceOptions(selected){
+  return voiceList.map(v=>{
+    const o=el('option',{value:v.voiceURI},v.name+' · '+v.lang);
+    if(v.voiceURI===selected)o.selected=true;
+    return o;
+  });
+}
+function refreshVoices(){
+  if(!voiceApi)return;
+  voiceList=voiceApi.getVoices();
+  if(tab==='voice')renderPane();
+}
+function getVoice(uri){return voiceList.find(v=>v.voiceURI===uri)||voiceList.find(v=>v.lang.toLowerCase().startsWith('ko'))||null;}
+function estimateVoiceDuration(text,rate){
+  const chars=[...text.trim()].filter(ch=>!/\s/.test(ch)).length;
+  const pauses=(text.match(/[,.!?。！？]/g)||[]).length;
+  return clamp((chars*0.28+pauses*0.2)/rate,1,120);
+}
+function speak(text,voiceURI,rate,pitch,clipId=null){
+  if(!voiceApi)return toast('이 브라우저는 음성 합성을 지원하지 않습니다.');
+  const phrase=text.trim();
+  if(!phrase)return toast('읽을 문장을 입력하세요.');
+  voiceApi.cancel();
+  const utterance=new SpeechSynthesisUtterance(phrase);
+  const voice=getVoice(voiceURI);
+  if(voice)utterance.voice=voice;
+  utterance.rate=clamp(rate,0.6,1.5);
+  utterance.pitch=clamp(pitch,0.5,1.5);
+  activeVoiceClipId=clipId;
+  finishedVoiceClipId=null;
+  utterance.onend=()=>{if(activeVoiceClipId===clipId){activeVoiceClipId=null;finishedVoiceClipId=clipId;}};
+  utterance.onerror=()=>{if(activeVoiceClipId===clipId){activeVoiceClipId=null;finishedVoiceClipId=clipId;}};
+  voiceApi.speak(utterance);
+}
+function stopVoice(){
+  if(voiceApi)voiceApi.cancel();
+  activeVoiceClipId=null;
+  finishedVoiceClipId=null;
+}
+function syncVoice(){
+  if(!voiceApi)return;
+  const c=clips.find(x=>x.track==='n'&&t>=x.start&&t<x.start+x.dur);
+  if(!c){if(activeVoiceClipId!==null||finishedVoiceClipId!==null)stopVoice();return;}
+  if(activeVoiceClipId===c.id){if(voiceApi.paused)voiceApi.resume();return;}
+  if(finishedVoiceClipId===c.id)return;
+  const speech=c.speech;
+  if(speech)speak(speech.text,speech.voiceURI,speech.rate,speech.pitch,c.id);
+}
 function updPlayBtn(){$('#play').innerHTML=ic(playing?'pause':'play',20);}
 function updTime(){$('#time').innerHTML=fmt(t)+' <em>/ '+fmt(total())+'</em>';}
 function play(){
-  if(!clips.length)return;if(t>=total()-0.01)t=0;playing=true;last=performance.now();syncMedia();updPlayBtn();raf=requestAnimationFrame(tick);
+  if(!clips.length)return;if(t>=total()-0.01){stopVoice();t=0;}playing=true;last=performance.now();syncMedia();syncVoice();updPlayBtn();raf=requestAnimationFrame(tick);
 }
-function pause(){playing=false;cancelAnimationFrame(raf);clips.forEach(c=>{if(isMediaEl(c)){const e=getEl(c);if(!e.paused)e.pause();}});updPlayBtn();}
+function pause(){playing=false;cancelAnimationFrame(raf);clips.forEach(c=>{if(isMediaEl(c)){const e=getEl(c);if(!e.paused)e.pause();}});if(voiceApi&&activeVoiceClipId!==null)voiceApi.pause();updPlayBtn();}
 function tick(now){
   if(!playing)return;t+=(now-last)/1000;last=now;const tot=total();
   if(exporting)setProgress(t/tot);
   if(t>=tot){t=tot;draw();updatePlayhead();pause();if(exporting)finishExport();return;}
-  syncMedia();draw();updatePlayhead();raf=requestAnimationFrame(tick);
+  syncMedia();syncVoice();draw();updatePlayhead();raf=requestAnimationFrame(tick);
 }
-function setTime(v){t=clamp(v,0,total());syncPaused();draw();updatePlayhead();}
+function setTime(v){stopVoice();t=clamp(v,0,total());syncPaused();draw();updatePlayhead();}
 
 /* ---------- timeline ---------- */
 const LABEL=56;
@@ -321,7 +386,7 @@ function snapTo(v,exId){const th=7/pps;let best=v,bd=th;
   const cands=[0,t];clips.forEach(c=>{if(c.id!==exId){cands.push(c.start,c.start+c.dur);}});
   cands.forEach(x=>{const d=Math.abs(x-v);if(d<bd){bd=d;best=x;}});return best;}
 function repackV(){const v=clips.filter(c=>c.track==='v').sort((a,b)=>a.start-b.start);let x=0;v.forEach(c=>{c.start=x;x+=c.dur;});}
-function clipLabel(c){if(c.track==='t')return String(c.text.str).split('\n')[0]||'텍스트';const m=media[c.mid];return m?m.name:'클립';}
+function clipLabel(c){if(c.track==='t')return String(c.text.str).split('\n')[0]||'텍스트';if(c.track==='n')return '내레이션: '+c.speech.text.slice(0,40);const m=media[c.mid];return m?m.name:'클립';}
 function mkNode(c){
   const m=media[c.mid];
   const n=el('div',{class:'clip c'+c.track+(c.id===sel?' sel':''),'data-id':c.id});
@@ -341,7 +406,7 @@ function renderTimeline(){
     if(maj)tk.append(el('span',{},fmt(s).slice(0,5)));ruler.append(tk);}
   ruler.addEventListener('pointerdown',scrubDown);
   tlinner.append(ruler);
-  const defs=[['v','film','',null],['t','text','s','텍스트 탭에서 자막을 추가하세요'],['a','music','s','미디어 탭에서 음악을 추가하세요']];
+  const defs=[['v','film','',null],['t','text','s','텍스트 탭에서 자막을 추가하세요'],['a','music','s','미디어 탭에서 음악을 추가하세요'],['n','voice','s','AI 음성 탭에서 내레이션을 추가하세요']];
   defs.forEach(([k,icn,cls,hint])=>{
     const row=el('div',{class:'trow '+cls});row.append(el('div',{class:'tlabel',html:ic(icn)}));
     const mine=clips.filter(c=>c.track===k);
@@ -394,6 +459,11 @@ function addFromMedia(m){
 function addText(p){
   addClip(mkClip({track:'t',start:t,dur:3,fade:.3,text:Object.assign({str:'텍스트를 입력하세요',size:56,color:'#ffffff',x:50,y:50,bold:true,bg:false,font:FONTS[0][1]},p)}));
 }
+function addVoiceClip(text,voiceURI,rate,pitch){
+  const phrase=text.trim();
+  if(!phrase)return toast('읽을 문장을 입력하세요.');
+  addClip(mkClip({track:'n',start:t,dur:estimateVoiceDuration(phrase,rate),speech:{text:phrase,voiceURI,rate,pitch}}));
+}
 function splitSel(){
   let c=getSel();if(!c||!(t>c.start&&t<c.start+c.dur))c=clips.find(x=>x.track==='v'&&t>x.start&&t<x.start+x.dur)||clips.find(x=>t>x.start&&t<x.start+x.dur);
   if(!c||t-c.start<0.1||c.start+c.dur-t<0.1){toast('재생 헤드를 클립 안쪽(양 끝에서 0.1초 이상)에 두세요');return;}
@@ -416,13 +486,24 @@ function sec(title,...kids){return el('div',{class:'sec'},title?el('h3',{},title
 function renderInspector(){
   const box=$('#insp-body');box.textContent='';const c=getSel();const tt=$('#insp-type');
   if(!c){tt.textContent='';box.append(el('div',{class:'empty'},'타임라인의 클립을 선택하면 속성을 바꿀 수 있습니다.'));return;}
-  tt.textContent=c.track==='v'?'영상 / 사진':c.track==='t'?'텍스트':'오디오';
+  tt.textContent=c.track==='v'?'영상 / 사진':c.track==='t'?'텍스트':c.track==='n'?'AI 음성':'오디오';
   const acts=el('div',{class:'row2'},
     el('button',{class:'btn',html:ic('scissors')+'분할',onclick:splitSel}),
     el('button',{class:'btn',html:ic('copy')+'복제',onclick:dupSel}),
     el('button',{class:'btn danger',html:ic('trash')+'삭제',onclick:delSel}));
   const info=el('div',{class:'ro'},el('span',{},'시작 '+fmt(c.start)),el('span',{},'길이 '+fmt(c.dur)));
   box.append(acts,info);
+  if(c.track==='n'){
+    const voiceSel=el('select',{'aria-label':'내레이션 음성'},voiceOptions(c.speech.voiceURI));
+    voiceSel.addEventListener('change',()=>{c.speech.voiceURI=voiceSel.value;commit();});
+    const text=el('textarea',{rows:4,'aria-label':'내레이션 문장'});text.value=c.speech.text;
+    text.addEventListener('change',()=>{c.speech.text=text.value.trim();c.dur=estimateVoiceDuration(c.speech.text,c.speech.rate);commit();renderTimeline();renderInspector();});
+    box.append(sec('내레이션',text,el('div',{class:'fld2'},el('label',{},'음성'),voiceSel),
+      range('속도',0.6,1.5,0.05,()=>c.speech.rate,v=>{c.speech.rate=v;},v=>v.toFixed(2)+'x',()=>{c.dur=estimateVoiceDuration(c.speech.text,c.speech.rate);renderTimeline();}),
+      range('높낮이',0.5,1.5,0.05,()=>c.speech.pitch,v=>c.speech.pitch=v,v=>v.toFixed(2),()=>{}),
+      el('button',{class:'btn primary',html:ic('voice')+'미리 듣기',onclick:()=>speak(c.speech.text,c.speech.voiceURI,c.speech.rate,c.speech.pitch)})));
+    return;
+  }
   if(c.track==='t'){
     const tx=c.text;
     const ta=el('textarea',{rows:3,'aria-label':'텍스트 내용'});ta.value=tx.str;
@@ -468,7 +549,7 @@ function renderInspector(){
 let tab='media';
 function renderTabs(){
   const tabs=$('#tabs');tabs.textContent='';
-  [['media','film','미디어'],['text','text','텍스트'],['filter','filter','필터']].forEach(([k,i,l])=>{
+  [['media','film','미디어'],['text','text','텍스트'],['voice','voice','AI 음성'],['filter','filter','필터']].forEach(([k,i,l])=>{
     tabs.append(el('button',{role:'tab','aria-selected':String(tab===k),html:ic(i)+l,onclick:()=>{tab=k;renderTabs();renderPane();}}));});
 }
 function mediaCard(m){
@@ -496,6 +577,30 @@ function renderPane(){
       el('div',{class:'tiles',style:'grid-template-columns:repeat(2,minmax(0,1fr))'},T.map(([n,o,s])=>{
         const sw=el('div',{class:'sw'},s);sw.style.font=(o.bold===false?'400 ':'700 ')+'20px '+(o.font||FONTS[0][1]);if(o.color)sw.style.color=o.color;
         return el('button',{class:'tile tx',onclick:()=>addText(Object.assign({},o,{str:s})) },sw,n);})));
+  }else if(tab==='voice'){
+    const supported=!!voiceApi;
+    const korean=voiceList.find(v=>v.lang.toLowerCase().startsWith('ko'));
+    const text=el('textarea',{class:'voice-text',rows:5,'aria-label':'AI 음성으로 읽을 문장',placeholder:'음성으로 읽을 문장을 입력하세요.'});
+    text.value='안녕하세요! 내레이션 문장을 입력하고 영상에 추가해 보세요.';
+    const voice=el('select',{class:'voice-select','aria-label':'음성 선택'},voiceOptions(korean?korean.voiceURI:(voiceList[0]&&voiceList[0].voiceURI)));
+    const rate=el('input',{type:'range',min:0.6,max:1.5,step:0.05,value:1,'aria-label':'음성 속도'});
+    const rateOut=el('output',{},'1.00x');
+    rate.addEventListener('input',()=>{rateOut.textContent=(+rate.value).toFixed(2)+'x';});
+    const pitch=el('input',{type:'range',min:0.5,max:1.5,step:0.05,value:1,'aria-label':'음성 높낮이'});
+    const preview=el('button',{class:'btn',html:ic('voice')+'음성 미리 듣기',onclick:()=>speak(text.value,voice.value,+rate.value,+pitch.value)});
+    const add=el('button',{class:'btn primary',html:ic('plus')+'타임라인에 추가',onclick:()=>addVoiceClip(text.value,voice.value,+rate.value,+pitch.value)});
+    preview.disabled=!supported;add.disabled=!supported;
+    p.append(el('div',{class:'voice-hero'},el('div',{class:'voice-icon',html:ic('voice',22)}),
+        el('div',{},el('b',{},'AI 보이스오버'),el('div',{class:'note'},'문장을 입력해 내레이션 클립을 만들어 보세요.'))),
+      el('div',{class:'voice-card'},
+        el('label',{class:'voice-label'},'대본',text),
+        el('label',{class:'voice-label'},'음성',voice),
+        el('div',{class:'voice-controls'},el('label',{},'속도'),rate,rateOut),
+        el('div',{class:'voice-controls'},el('label',{},'높낮이'),pitch,el('output',{},'1.00')),
+        el('div',{class:'row2'},preview,add)),
+      el('div',{class:'voice-note'},supported
+        ?'음성은 브라우저/기기에 따라 다르며, 미리듣기와 편집 재생에서만 들립니다. 브라우저 음성은 내보낸 영상 파일에 포함되지 않습니다.'
+        :'이 브라우저는 음성 합성을 지원하지 않습니다. Chrome, Edge 또는 Safari 최신 버전을 사용하세요.'));
   }else{
     p.append(el('div',{class:'note'},'영상이나 사진 클립을 선택한 뒤 필터를 누르세요.'));
     const g=el('div',{class:'tiles'});
@@ -507,6 +612,7 @@ function renderPane(){
       clips.forEach(x=>{if(x.track==='v')x.adj=Object.assign({},c.adj);});commit();draw();toast('선택한 클립의 필터를 모든 영상에 적용했습니다');}},'선택 클립의 보정을 전체에 적용'));
   }
 }
+if(voiceApi)voiceApi.addEventListener('voiceschanged',refreshVoices);
 document.addEventListener('dragover',e=>{if(e.dataTransfer&&[...e.dataTransfer.types].includes('Files')){e.preventDefault();const d=$('#drop');if(d)d.classList.add('over');}});
 document.addEventListener('dragleave',e=>{const d=$('#drop');if(d)d.classList.remove('over');});
 document.addEventListener('drop',e=>{if(e.dataTransfer&&e.dataTransfer.files.length){e.preventDefault();const d=$('#drop');if(d)d.classList.remove('over');[...e.dataTransfer.files].forEach(importFile);}});
@@ -594,6 +700,7 @@ async function startExport(){
   pause();exporting=true;exportCancel=false;select(null);
   showModal([el('h2',{},'영상 내보내기'),el('div',{class:'note',id:'xlbl'},'준비 중…'),el('div',{class:'bar'},el('i',{id:'xbar'})),
     el('div',{class:'note'},'실제 재생 속도로 녹화하므로 영상 길이만큼 걸립니다. 이 탭을 열어 두세요.'),
+    clips.some(c=>c.track==='n')?el('div',{class:'voice-note'},'참고: 브라우저 음성 합성은 녹화 파일에 포함되지 않습니다. 내보낸 영상에서 내레이션을 들으려면 음성 파일을 가져와 오디오 트랙에 추가하세요.'):null,
     el('div',{class:'row2'},el('button',{class:'btn',onclick:cancelExport},'취소'))]);
   try{ensureAudio();}catch(err){}
   const vt=cv.captureStream(30).getVideoTracks();const at=adest?adest.stream.getAudioTracks():[];
